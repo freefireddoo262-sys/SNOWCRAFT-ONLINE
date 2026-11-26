@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SNOWCRAFT ONLINE</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#b9d8ec;font-family:Arial;color:white}
+#game{position:fixed;inset:0}#hud{position:fixed;inset:0;pointer-events:none}
+.panel{background:#10283dcc;border:1px solid #bce8ff66;border-radius:12px;padding:9px 12px;text-shadow:0 1px 2px #000}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+#status{font-size:12px}#help{position:absolute;top:66px;left:10px;font-size:12px;max-width:210px}
+#hotbar{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:5px;pointer-events:auto}
+.slot{width:43px;height:43px;background:#18354dcc;border:2px solid #9bc7df;border-radius:7px;display:grid;place-items:center;font-size:21px}
+.slot.sel{border:3px solid #ffe77a;background:#45617c}
+#mobile{position:absolute;bottom:85px;left:15px;right:15px;display:flex;justify-content:space-between;pointer-events:auto}
+.pad{display:grid;grid-template-columns:repeat(3,45px);grid-template-rows:repeat(2,45px);gap:4px}
+.ctrl{background:#17344dcc;border:1px solid #c6eaff99;color:white;border-radius:9px;font-size:20px;touch-action:none}
+#actions{display:flex;align-items:end;gap:7px}
+#actions button{width:55px;height:55px}
+#msg{position:absolute;top:42%;width:100%;text-align:center;font-size:18px;text-shadow:0 2px 4px #000}
+#join{position:fixed;inset:0;background:linear-gradient(#183b58dd,#071b30ee);display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
+#join .card{max-width:420px;background:#102b43;border:1px solid #a9e3ff66;border-radius:18px;padding:24px}
+button{cursor:pointer}#start{padding:13px 24px;border:0;border-radius:10px;background:#8bd7ff;color:#06243a;font-weight:bold;font-size:16px}
+@media(min-width:800px){#mobile{display:none}}
+</style>
+</head>
+<body><div id="game"></div>
+<div id="hud">
+ <div id="top"><div class="panel"><b>❄ SNOWCRAFT ONLINE</b><div id="status">Belum terhubung</div></div><div class="panel" id="stats">❤️ 100 &nbsp; 🍖 100<br>Server: —</div></div>
+ <div class="panel" id="help">WASD / tombol arah: bergerak<br>Sentuh layar: lihat sekitar<br>Tap blok: pasang • tombol G: hancurkan</div>
+ <div id="msg"></div>
+ <div id="mobile">
+  <div class="pad">
+   <button class="ctrl" data-k="w" style="grid-column:2">▲</button>
+   <button class="ctrl" data-k="a">◀</button><button class="ctrl" data-k="s">▼</button><button class="ctrl" data-k="d">▶</button>
+  </div>
+  <div id="actions"><button class="ctrl" id="break">⛏</button><button class="ctrl" id="place">🧱</button><button class="ctrl" id="jump">⬆</button></div>
+ </div>
+ <div id="hotbar"><div class="slot sel">🧊</div><div class="slot">🪵</div><div class="slot">🪨</div><div class="slot">🌲</div></div>
+</div>
+<div id="join"><div class="card"><div style="font-size:48px">❄️🏔️</div><h1>SNOWCRAFT ONLINE</h1><p>Bangun rumah, bertahan hidup, dan jelajahi dunia salju bersama pemain lain.</p><p id="joininfo">Menghubungkan ke server game…</p><button id="start">MASUK KE DUNIA</button><p style="font-size:11px;color:#b7d5e6">Mode online memerlukan alamat server yang sudah di-host.</p></div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let scene,camera,renderer,clock,me, socket, players={}, keys={}, yaw=0,pitch=0,selected=0,started=false;
+const blocks=[], mats={snow:0,wood:1,stone:2,leaves:3};
+const colors=[0xeaf7ff,0x98643e,0x777f89,0x315d43];
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0xb9d8ec);scene.fog=new THREE.Fog(0xb9d8ec,24,75);
+ camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,150);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.shadowMap.enabled=true;document.getElementById('game').appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xe7f6ff,0x526b7a,2));
+ let sun=new THREE.DirectionalLight(0xfff4df,2.1);sun.position.set(-20,35,15);sun.castShadow=true;scene.add(sun);
+ let ground=new THREE.Mesh(new THREE.PlaneGeometry(150,150),new THREE.MeshStandardMaterial({color:0xeaf5fb,roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.12;ground.receiveShadow=true;scene.add(ground);
+ // rolling snow mounds
+ for(let i=0;i<90;i++){let x=(Math.random()-.5)*110,z=(Math.random()-.5)*110,r=1+Math.random()*3;let m=new THREE.Mesh(new THREE.SphereGeometry(r,8,6),new THREE.MeshStandardMaterial({color:0xe5f1f7,roughness:1}));m.scale.y=.12;m.position.set(x,-.12,z);scene.add(m)}
+ // blocky pine forest
+ for(let i=0;i<70;i++){let x=(Math.random()-.5)*95,z=(Math.random()-.5)*95;if(Math.hypot(x,z)<7)continue;tree(x,z)}
+ // mountains
+ for(let i=0;i<12;i++){let m=new THREE.Mesh(new THREE.ConeGeometry(5+Math.random()*7,12+Math.random()*15,5),new THREE.MeshStandardMaterial({color:0xd8e8f1,roughness:1}));m.position.set((Math.random()-.5)*100,5,(Math.random()-.5)*100);scene.add(m)}
+ me=new THREE.Group();let body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.2,.4),new THREE.MeshStandardMaterial({color:0x286a9b}));body.position.y=.8;body.castShadow=true;me.add(body);let head=new THREE.Mesh(new THREE.BoxGeometry(.48,.48,.48),new THREE.MeshStandardMaterial({color:0xf0c9a4}));head.position.y=1.65;me.add(head);scene.add(me);me.position.set(0,0,0);
+ clock=new THREE.Clock();animate();
+}
+function tree(x,z){let trunk=new THREE.Mesh(new THREE.BoxGeometry(.45,2,.45),new THREE.MeshStandardMaterial({color:0x765039}));trunk.position.set(x,1,z);scene.add(trunk);for(let j=0;j<3;j++){let c=new THREE.Mesh(new THREE.ConeGeometry(1.4-j*.18,2.2,6),new THREE.MeshStandardMaterial({color:0x315b4a}));c.position.set(x,2.1+j*.8,z);scene.add(c)}}
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.05);if(started&&me){
+ let f=(keys.w?1:0)-(keys.s?1:0),s=(keys.d?1:0)-(keys.a?1:0);let speed=dt*5;
+ me.position.x+=(Math.sin(yaw)*f+Math.cos(yaw)*s)*speed;me.position.z+=(Math.cos(yaw)*f-Math.sin(yaw)*s)*speed;
+ me.position.x=Math.max(-65,Math.min(65,me.position.x));me.position.z=Math.max(-65,Math.min(65,me.position.z));
+ camera.position.set(me.position.x,me.position.y+2.1,me.position.z);camera.rotation.order='YXZ';camera.rotation.y=yaw;camera.rotation.x=pitch;
+ if(socket?.connected)socket.emit('move',{x:me.position.x,z:me.position.z,yaw});
+ }
+ renderer.render(scene,camera)}
+function addBlock(x,y,z,type){let m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:colors[type],roughness:.9}));m.position.set(Math.round(x),y+.5,Math.round(z));m.castShadow=true;m.receiveShadow=true;scene.add(m);blocks.push(m)}
+let startRequested=false, enteredWorld=false, connectAttempted=false;
+function enterWorld(){
+ if(enteredWorld) return;
+ enteredWorld=true; started=true;
+ document.getElementById('join').style.display='none';
+ document.getElementById('msg').textContent='Terhubung! Selamat bermain.';
+ document.getElementById('status').textContent='🟢 Multiplayer online';
+ if(renderer && renderer.domElement && window.matchMedia('(pointer:fine)').matches) renderer.domElement.requestPointerLock?.();
+}
+function connect(){
+ if(typeof io==='undefined'){
+   document.getElementById('joininfo').textContent='Server belum dipasang online. Buka game melalui alamat server.';
+   return;
+ }
+ if(socket && socket.active) return;
+ socket=io({transports:['websocket','polling'], reconnection:true, reconnectionAttempts:Infinity, reconnectionDelay:1500});
+ socket.on('connect',()=>{
+   document.getElementById('status').textContent='🟢 Online • '+socket.id.slice(0,5);
+   document.getElementById('joininfo').textContent='Berhasil tersambung ke dunia publik!';
+   document.getElementById('stats').innerHTML='❤️ 100 &nbsp; 🍖 100<br>Server: Online';
+   if(startRequested) enterWorld();
+ });
+ socket.on('connect_error',()=>{
+   document.getElementById('joininfo').textContent='Server belum aktif atau alamat server salah. Coba lagi sebentar.';
+   document.getElementById('status').textContent='🔴 Menghubungkan ke server…';
+ });
+ socket.on('full',()=>{
+   document.getElementById('joininfo').textContent='Server penuh: sudah ada 20 pemain. Coba lagi nanti.';
+   document.getElementById('start').disabled=false;
+   document.getElementById('start').textContent='COBA LAGI';
+ });
+ socket.on('snapshot',list=>{
+   let alive=new Set(list.map(p=>p.id));
+   list.forEach(p=>{
+     if(p.id===socket.id)return;
+     if(!players[p.id]){
+       let g=new THREE.Group();
+       let b=new THREE.Mesh(new THREE.BoxGeometry(.65,1.2,.4),new THREE.MeshStandardMaterial({color:0xd18b43}));b.position.y=.8;g.add(b);
+       let h=new THREE.Mesh(new THREE.BoxGeometry(.48,.48,.48),new THREE.MeshStandardMaterial({color:0xf0c9a4}));h.position.y=1.65;g.add(h);
+       scene.add(g);players[p.id]=g;
+     }
+     players[p.id].position.set(p.x,0,p.z);players[p.id].rotation.y=p.yaw||0;
+   });
+   Object.keys(players).forEach(id=>{if(!alive.has(id)){scene.remove(players[id]);delete players[id]}});
+   document.getElementById('stats').innerHTML='❤️ 100 &nbsp; 🍖 100<br>Server: '+list.length+'/20 pemain';
+ });
+ socket.on('world',list=>list.forEach(b=>addBlock(b.x,b.y,b.z,b.type)));
+ socket.on('block',b=>addBlock(b.x,b.y,b.z,b.type));
+}
+document.getElementById('start').addEventListener('click',()=>{
+ startRequested=true;
+ const btn=document.getElementById('start');
+ btn.disabled=true;btn.textContent='MENGHUBUNGKAN…';
+ document.getElementById('joininfo').textContent='Sedang masuk otomatis ke server publik…';
+ if(socket?.connected){enterWorld();return;}
+ connect();
+ setTimeout(()=>{if(!enteredWorld){btn.disabled=false;btn.textContent='COBA HUBUNGKAN LAGI';}},7000);
+});
+document.querySelectorAll('[data-k]').forEach(b=>{let k=b.dataset.k;b.onpointerdown=e=>{e.preventDefault();keys[k]=true};['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false))});
+document.getElementById('break').onclick=()=>{let x=Math.round(me.position.x+Math.sin(yaw)*2),z=Math.round(me.position.z+Math.cos(yaw)*2);let idx=blocks.findIndex(b=>Math.round(b.position.x)===x&&Math.round(b.position.z)===z);if(idx>=0){scene.remove(blocks[idx]);blocks.splice(idx,1)}};
+document.getElementById('place').onclick=()=>{let x=Math.round(me.position.x+Math.sin(yaw)*2),z=Math.round(me.position.z+Math.cos(yaw)*2),y=0;let b={x,y,z,type:selected};if(socket?.connected)socket.emit('place',b)};
+document.getElementById('jump').onclick=()=>{me.position.y=.5;setTimeout(()=>me.position.y=0,250)};
+document.querySelectorAll('.slot').forEach((el,i)=>el.onclick=()=>{selected=i;document.querySelectorAll('.slot').forEach(s=>s.classList.remove('sel'));el.classList.add('sel')});
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='g')document.getElementById('break').click()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let dragging=false,lastX=0,lastY=0;renderer?.domElement?.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY});addEventListener('pointerup',()=>dragging=false);addEventListener('pointermove',e=>{if(dragging&&started&&e.pointerType==='touch'){yaw-=(e.clientX-lastX)*.006;pitch=Math.max(-1,Math.min(1,pitch-(e.clientY-lastY)*.004));lastX=e.clientX;lastY=e.clientY}});
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0025;pitch=Math.max(-1,Math.min(1,pitch-e.movementY*.002));}});
+addEventListener('resize',()=>{if(!camera)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+init();connect();
+</script></body></html>
